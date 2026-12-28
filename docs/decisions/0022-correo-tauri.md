@@ -1,10 +1,12 @@
 # 0022 — Correo multiplataforma con Tauri
 
-**Estado:** decidido el 28 de diciembre de 2026, implementado parcialmente (alta y gestión de cuentas). Sustituye la sección «Otras plataformas» de [0021](0021-correo.md); el resto de esa decisión sigue vigente para `archo-mail`.
+**Estado:** `apps/mail` es el cliente elegido para Linux, Windows y macOS. Implementación parcial (alta y gestión de cuentas). Sustituye la sección «Otras plataformas» de [0021](0021-correo.md), que documenta el cliente GTK en desuso.
 
 ## Contexto y decisión
 
-Se quiere la misma aplicación de correo en Linux, Windows y macOS. El usuario ha elegido un núcleo en Rust y una interfaz web sobre Tauri, conociendo el coste medido en 0021: más memoria y procesos en Linux que GTK. [apps/mail](../../apps/mail/README.md) usa Vue 3 y TypeScript. `archo-mail` (GTK4) se mantiene hasta que la nueva cubra lectura, redacción, IA y preferencias; entonces se decidirá su retirada.
+El 28 de diciembre de 2026 se eligió un núcleo en Rust y una interfaz web sobre Tauri, conociendo el coste medido en 0021: más memoria y procesos en Linux que GTK. [apps/mail](../../apps/mail/README.md) usa Vue 3 y TypeScript. Las nuevas funciones de interfaz se desarrollan solo aquí; la lógica compartida sigue en `archo-post`.
+
+`shell/archo-mail` (GTK4) queda en desuso. Se conservan su código, pruebas y lanzador por compatibilidad. Antes de retirarlo hay que cubrir lectura, redacción, IA y preferencias en `apps/mail`, comprobar el manejo de `mailto:` y definir cómo conservar los perfiles existentes. Esta decisión no migra datos ni cambia asociaciones. La organización de los repositorios queda pendiente.
 
 Es la única excepción a «GTK4 para las interfaces». No autoriza a rehacer otras aplicaciones de Archo con motor web.
 

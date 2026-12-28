@@ -1,6 +1,6 @@
 # Correo multiplataforma
 
-Interfaz Vue 3 sobre Tauri 2 y el núcleo [archo-post](../../integrations/archo-post/src/lib.rs). Por ahora solo cubre el alta y la gestión de cuentas; para leer y escribir sigue estando [archo-mail](../../shell/archo-mail/src/main.rs). [Decisión y límites](../../docs/decisions/0022-correo-tauri.md).
+Este es el cliente de correo en desarrollo para Linux, Windows y macOS. Usa Vue 3 sobre Tauri 2 y el núcleo [archo-post](../../integrations/archo-post/src/lib.rs). Por ahora solo cubre el alta y la gestión de cuentas. El cliente GTK [archo-mail](../../shell/archo-mail/src/main.rs) queda en desuso y se conserva por compatibilidad para leer y escribir. No se importan automáticamente sus perfiles. [Decisión y límites](../../docs/decisions/0022-correo-tauri.md).
 
 ```bash
 pnpm install
