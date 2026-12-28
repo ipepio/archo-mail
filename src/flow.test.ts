@@ -70,7 +70,7 @@ test('Sin registro, Google y Microsoft explican el registro y no ofrecen botón 
   if (google.kind !== 'missing') return
   assert.equal(google.title, missingServiceTitle('google'))
   assert.match(google.title, /Falta registrar Correo en Google/)
-  assert.match(google.detail, /apps\/mail\/README\.md/)
+  assert.match(google.detail, /Consulta el README de Correo para registrarlo/)
   assert.equal(google.detail, missingServiceDetail('google'))
   assert.equal(google.appPassword, true)
 

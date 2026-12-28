@@ -1,4 +1,11 @@
 node_modules/
 dist/
-src-tauri/target/
+target/
 src-tauri/gen/
+__pycache__/
+*.log
+.env
+.env.*
+oauth.json
+accounts.json
+accounts.json.new

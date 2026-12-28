@@ -15,6 +15,9 @@ importers:
         specifier: ^3.5.48
         version: 3.5.48(typescript@6.0.3)
     devDependencies:
+      '@archo/design-tokens':
+        specifier: git+ssh://git@github.com/ipepio/archo.git#c712c6ec651928dbb92c4358ef61f2153d038782&path:/design
+        version: git+https://github.com/ipepio/archo.git#c712c6ec651928dbb92c4358ef61f2153d038782&path:/design
       '@tauri-apps/cli':
         specifier: ^2.13.1
         version: 2.13.1
@@ -35,6 +38,10 @@ importers:
         version: 3.4.5(typescript@6.0.3)
 
 packages:
+
+  '@archo/design-tokens@git+https://github.com/ipepio/archo.git#c712c6ec651928dbb92c4358ef61f2153d038782&path:/design':
+    resolution: {commit: c712c6ec651928dbb92c4358ef61f2153d038782, path: /design, repo: https://github.com/ipepio/archo.git, type: git}
+    version: 0.1.0
 
   '@babel/helper-string-parser@7.29.20':
     resolution: {integrity: sha512-sPRQqeKNPZPktD7DhGmytVyH0Ay2SSAMww5db18ElaHSYjeQAJU6sDteBQSNRK9lJyOMPReVD5AzsFDAE2vhew==}
@@ -535,6 +542,8 @@ packages:
         optional: true
 
 snapshots:
+
+  '@archo/design-tokens@git+https://github.com/ipepio/archo.git#c712c6ec651928dbb92c4358ef61f2153d038782&path:/design': {}
 
   '@babel/helper-string-parser@7.29.20': {}
 

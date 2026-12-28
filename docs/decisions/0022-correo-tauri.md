@@ -1,20 +1,20 @@
 # 0022 — Correo multiplataforma con Tauri
 
-**Estado:** `apps/mail` es el cliente elegido para Linux, Windows y macOS. Implementación parcial (alta y gestión de cuentas). Sustituye la sección «Otras plataformas» de [0021](0021-correo.md), que documenta el cliente GTK en desuso.
+**Estado:** este repositorio contiene el cliente elegido para Linux, Windows y macOS. Implementación parcial (alta y gestión de cuentas). Sustituye la sección «Otras plataformas» de [0021 en Archo](https://github.com/ipepio/archo/blob/main/docs/decisions/0021-correo.md), que documenta el cliente GTK en desuso.
 
 ## Contexto y decisión
 
-El 28 de diciembre de 2026 se eligió un núcleo en Rust y una interfaz web sobre Tauri, conociendo el coste medido en 0021: más memoria y procesos en Linux que GTK. [apps/mail](../../apps/mail/README.md) usa Vue 3 y TypeScript. Las nuevas funciones de interfaz se desarrollan solo aquí; la lógica compartida sigue en `archo-post`.
+El 28 de diciembre de 2026 se eligió un núcleo en Rust y una interfaz web sobre Tauri, conociendo el coste medido en 0021: más memoria y procesos en Linux que GTK. [Archo Mail](../../README.md) usa Vue 3 y TypeScript. Las nuevas funciones de interfaz se desarrollan solo aquí; la lógica compartida sigue en `archo-post`.
 
-`shell/archo-mail` (GTK4) queda en desuso. Se conservan su código, pruebas y lanzador por compatibilidad. Antes de retirarlo hay que cubrir lectura, redacción, IA y preferencias en `apps/mail`, comprobar el manejo de `mailto:` y definir cómo conservar los perfiles existentes. Esta decisión no migra datos ni cambia asociaciones. La organización de los repositorios queda pendiente.
+`shell/archo-mail` (GTK4) queda en desuso. Se conservan su código, pruebas y lanzador por compatibilidad. Antes de retirarlo hay que cubrir lectura, redacción, IA y preferencias en este cliente, comprobar el manejo de `mailto:` y definir cómo conservar los perfiles existentes. Separar los repositorios no migra datos ni cambia asociaciones.
 
 Es la única excepción a «GTK4 para las interfaces». No autoriza a rehacer otras aplicaciones de Archo con motor web.
 
 ## Límites
 
-- **Workspace propio.** `apps/mail/src-tauri` no es miembro del workspace raíz: sus más de 400 dependencias no entran en el escritorio ni en su puerta de pruebas. Solo comparte `archo-post`.
-- **Una sola paleta.** Vite traduce `design/tokens.css` y `tokens-light.css` a variables CSS al compilar. No se copian colores. El acento personalizado y el modo propio de Archo todavía no se aplican: se sigue el modo claro u oscuro del sistema.
-- **La vista no decide.** Solo puede invocar los comandos de [lib.rs](../../apps/mail/src-tauri/src/lib.rs); no tiene permisos de Tauri para archivos, procesos ni red. La CSP bloquea recursos externos y estilos o código en línea. Ningún comando devuelve secretos ni acepta direcciones web de la vista.
+- **Workspace propio.** Desde la separación, `src-tauri` y `crates/archo-post` comparten un lockfile y las pruebas IMAP/SMTP viven aquí. No se publica el núcleo como otro producto: el único consumidor externo es el cliente GTK heredado, que fija una revisión Git sin `vault`.
+- **Una sola paleta.** Vite traduce `tokens.css` y `tokens-light.css` del paquete versionado `@archo/design-tokens` a variables CSS al compilar. El paquete se obtiene del subdirectorio `design/` de Archo por revisión Git, sin depender de un directorio vecino ni necesitar un registro adicional. Para actualizarlo cambia la revisión y el lock de pnpm juntos y prueba ambos modos. No se copian colores. El acento personalizado y el modo propio de Archo todavía no se aplican: se sigue el modo claro u oscuro del sistema.
+- **La vista no decide.** Solo puede invocar los comandos de [lib.rs](../../src-tauri/src/lib.rs); no tiene permisos de Tauri para archivos, procesos ni red. La CSP bloquea recursos externos y estilos o código en línea. Ningún comando devuelve secretos ni acepta direcciones web de la vista.
 
 ## Alta de cuentas
 

@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
 
-const design = (name: string) => fileURLToPath(new URL(`../../design/${name}`, import.meta.url))
+const requireFromMail = createRequire(import.meta.url)
+const design = (name: string) => requireFromMail.resolve(`@archo/design-tokens/${name}`)
 
 /** Los tokens de Archo son la única paleta: se traducen de GTK CSS al compilar, no se copian. */
 function tokens(): Plugin {

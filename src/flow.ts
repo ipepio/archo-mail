@@ -71,7 +71,7 @@ export function missingServiceTitle(service: Service): string {
 export function missingServiceDetail(service: Service): string {
   return (
     `Este equipo todavía no tiene dado de alta el acceso con ${serviceName(service)}. ` +
-    'Consulta apps/mail/README.md para registrarlo; hasta entonces puedes usar la configuración manual.'
+    'Consulta el README de Correo para registrarlo; hasta entonces puedes usar la configuración manual.'
   )
 }
 

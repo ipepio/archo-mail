@@ -1,16 +1,24 @@
 # Correo multiplataforma
 
-Este es el cliente de correo en desarrollo para Linux, Windows y macOS. Usa Vue 3 sobre Tauri 2 y el núcleo [archo-post](../../integrations/archo-post/src/lib.rs). Por ahora solo cubre el alta y la gestión de cuentas. El cliente GTK [archo-mail](../../shell/archo-mail/src/main.rs) queda en desuso y se conserva por compatibilidad para leer y escribir. No se importan automáticamente sus perfiles. [Decisión y límites](../../docs/decisions/0022-correo-tauri.md).
+Cliente en desarrollo para Linux, Windows y macOS. Usa Vue 3 sobre Tauri 2 y el núcleo [archo-post](crates/archo-post/src/lib.rs). Por ahora cubre el alta y la gestión de cuentas. El [cliente GTK heredado](https://github.com/ipepio/archo/tree/main/shell/archo-mail) sigue en Archo; no se importan automáticamente sus perfiles. [Decisión y límites](docs/decisions/0022-correo-tauri.md).
+
+## Compilar y probar
+
+Desde la raíz, con Rust, Node.js con soporte para TypeScript, pnpm 12 y los [prerrequisitos de Tauri 2](https://v2.tauri.app/start/prerequisites/) de la plataforma. En Linux se necesitan WebKitGTK 4.1 y OpenSSL de desarrollo. No hace falta un checkout del escritorio. La primera instalación de pnpm requiere acceso Git al paquete `@archo/design-tokens` de Archo, fijado por revisión y subdirectorio en `package.json` y `pnpm-lock.yaml`.
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev            # interfaz con datos de ejemplo, en http://127.0.0.1:5183
 pnpm tauri dev      # aplicación completa
 pnpm check && pnpm test && pnpm build
-(cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings)
+cargo build --workspace --locked --all-targets
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --locked -p archo-post --no-default-features
+python3 tests/mail-fixture.py
 ```
 
-Es un workspace de Cargo aparte: Tauri y WebKitGTK no entran en el `Cargo.lock` del escritorio.
+`src-tauri` y `crates/archo-post` comparten el `Cargo.lock` raíz. La app activa `vault`; el cliente GTK usa el núcleo sin esa opción. El [fixture](tests/mail-fixture.py) usa Python 3, OpenSSL, Cargo con caché local y servidores de bucle local con certificados efímeros. No entrega correo ni necesita cuentas reales. La prueba de almacén de claves requiere un servicio aislado; no la ejecutes contra el llavero personal.
 
 ## Registrar la app en Google y Microsoft
 

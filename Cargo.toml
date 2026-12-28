@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/archo-post", "src-tauri"]
+
+[profile.release]
+lto = "thin"
+strip = true

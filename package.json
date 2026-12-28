@@ -15,6 +15,7 @@
     "vue": "^3.5.48"
   },
   "devDependencies": {
+    "@archo/design-tokens": "git+ssh://git@github.com/ipepio/archo.git#c712c6ec651928dbb92c4358ef61f2153d038782&path:/design",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.0.0",
     "@vitejs/plugin-vue": "^6.1.2",
