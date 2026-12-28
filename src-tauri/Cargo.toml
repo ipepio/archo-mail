@@ -1,0 +1,26 @@
+# Workspace propio: Tauri y WebKitGTK no entran en el Cargo.lock ni en la puerta del escritorio.
+[workspace]
+
+[package]
+name = "archo-mail-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Correo multiplataforma: interfaz web sobre archo-post"
+
+[lib]
+name = "archo_mail_app"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+archo-post = { path = "../../../integrations/archo-post", features = ["vault"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-opener = "2.7"
+
+[profile.release]
+lto = "thin"
+strip = true
