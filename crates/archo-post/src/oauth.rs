@@ -41,13 +41,16 @@ const MISSING_SCOPE: &str =
 const NO_EMAIL: &str =
     "No se pudo obtener una dirección de correo válida. Escribe tu dirección o elige otra cuenta.";
 
-const GOOGLE_SCOPE: &str = "openid email https://mail.google.com/";
+// Sin `openid email`: con ellos Google añade una pantalla de «Iniciar sesión» antes de la del
+// permiso, y parece que se entra dos veces. La dirección la da el perfil de Gmail.
+const GOOGLE_SCOPE: &str = GOOGLE_MAIL_SCOPE;
 const MICROSOFT_SCOPE: &str = "openid email offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send";
 const GOOGLE_MAIL_SCOPE: &str = "https://mail.google.com/";
 const MICROSOFT_IMAP_SCOPE: &str = "https://outlook.office.com/IMAP.AccessAsUser.All";
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+const DRAIN: Duration = Duration::from_millis(500);
 const WAIT_TOTAL: Duration = Duration::from_secs(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
@@ -86,6 +89,8 @@ pub struct Grant {
 struct Endpoints {
     authorize: String,
     token: String,
+    /// Dirección de la cuenta cuando el acceso no trae `id_token`.
+    profile: Option<String>,
 }
 
 impl Service {
@@ -94,10 +99,12 @@ impl Service {
             Service::Google => Endpoints {
                 authorize: "https://accounts.google.com/o/oauth2/v2/auth".into(),
                 token: "https://oauth2.googleapis.com/token".into(),
+                profile: Some("https://gmail.googleapis.com/gmail/v1/users/me/profile".into()),
             },
             Service::Microsoft => Endpoints {
                 authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".into(),
                 token: "https://login.microsoftonline.com/common/oauth2/v2.0/token".into(),
+                profile: None,
             },
         }
     }
@@ -237,7 +244,12 @@ impl Flow {
         let form = serializer.finish();
         let value = token_request(&endpoints.token, &form)?;
         let data = parse_token(&value, service, true)?;
-        let email = match data.email {
+        // La cuenta elegida en el navegador manda sobre la dirección escrita.
+        let chosen = data.email.or_else(|| {
+            let endpoint = endpoints.profile.as_deref()?;
+            profile_email(endpoint, &data.access)
+        });
+        let email = match chosen {
             Some(email) => email,
             None => {
                 super::address(&written).map_err(|_| NO_EMAIL)?;
@@ -408,7 +420,20 @@ fn respond(stream: &mut TcpStream, status: u16, page: &str) -> std::io::Result<(
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(page.as_bytes())?;
-    stream.flush()
+    stream.flush()?;
+    // Cerrar con parte de la petición sin leer corta la conexión, y el navegador puede
+    // enseñar un error en lugar de la página. Se vacía, con un límite.
+    stream.shutdown(std::net::Shutdown::Write)?;
+    let deadline = Instant::now() + DRAIN;
+    let mut rest = [0u8; 1024];
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        stream.set_read_timeout(Some(left.max(Duration::from_millis(1))))?;
+        match stream.read(&mut rest) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn valid_token(value: &str) -> bool {
@@ -536,19 +561,38 @@ fn id_token_email(id_token: Option<&serde_json::Value>, service: Service) -> Opt
     None
 }
 
-fn token_request(endpoint: &str, form: &str) -> Result<serde_json::Value> {
+fn agent() -> Result<ureq::Agent> {
     let mut tls = native_tls::TlsConnector::builder();
     tls.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
     let tls = tls.build().map_err(|_| NETWORK)?;
-    let agent = ureq::AgentBuilder::new()
+    Ok(ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_connect(TIMEOUT)
         .timeout_read(TIMEOUT)
         .timeout_write(TIMEOUT)
         .timeout(TIMEOUT)
         .tls_connector(Arc::new(tls))
-        .build();
-    let response = agent
+        .build())
+}
+
+/// Si falla no se corta el acceso: queda la dirección escrita, que IMAP comprueba después.
+fn profile_email(endpoint: &str, access: &str) -> Option<String> {
+    let response = agent()
+        .ok()?
+        .get(endpoint)
+        .set("Accept", "application/json")
+        .set("Authorization", &format!("Bearer {access}"))
+        .call()
+        .ok()?;
+    let data = read_body(response).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&data).ok()?;
+    let email = value.get("emailAddress")?.as_str()?;
+    super::address(email).ok()?;
+    Some(email.to_string())
+}
+
+fn token_request(endpoint: &str, form: &str) -> Result<serde_json::Value> {
+    let response = agent()?
         .post(endpoint)
         .set("Content-Type", "application/x-www-form-urlencoded")
         .set("Accept", "application/json")
@@ -715,6 +759,8 @@ mod tests {
     fn local_flow(service: Service, client: &Client, email: &str, token_url: String) -> Flow {
         let mut endpoints = service.endpoints();
         endpoints.token = token_url;
+        // Ninguna prueba sale a Internet: quien quiera perfil lo pone a mano.
+        endpoints.profile = None;
         Flow::start_with(service, client.clone(), email, endpoints).unwrap()
     }
 
@@ -772,6 +818,7 @@ mod tests {
         let endpoints = Endpoints {
             authorize: "https://example.invalid/auth".into(),
             token: token_url,
+            profile: None,
         };
         let result = refresh_at(
             service,
@@ -984,6 +1031,48 @@ mod tests {
     }
 
     #[test]
+    fn google_asks_once_and_takes_the_address_from_the_gmail_profile() {
+        // Los permisos de identidad son los que añaden la segunda pantalla.
+        assert_eq!(GOOGLE_SCOPE, "https://mail.google.com/");
+        let sign_in = |profile_reply: String, written: &str| {
+            let (token_url, token) = token_server(json_response(
+                "200 OK",
+                &serde_json::json!({
+                    "access_token": "acceso-google",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                    "refresh_token": "refresco-google",
+                    "scope": GOOGLE_SCOPE,
+                })
+                .to_string(),
+            ));
+            let (profile_url, profile) = token_server(profile_reply);
+            let mut flow = local_flow(Service::Google, &client("c", None), written, token_url);
+            flow.endpoints.profile = Some(profile_url);
+            let target = format!("/?code=CODIGO&state={}", flow.state);
+            let (result, _) = finish_with_target(flow, target);
+            token.join().unwrap();
+            (result, profile.join().unwrap())
+        };
+        let (grant, sent) = sign_in(
+            json_response("200 OK", r#"{"emailAddress":"elegida@example.org"}"#),
+            "",
+        );
+        assert_eq!(grant.unwrap().email, "elegida@example.org");
+        assert!(sent.starts_with("GET "));
+        assert!(sent.contains("Authorization: Bearer acceso-google"));
+
+        // Sin perfil sirve la dirección escrita; sin ninguna de las dos se explica.
+        let denied = || json_response("403 Forbidden", "{}");
+        let (grant, _) = sign_in(denied(), "escrita@example.org");
+        assert_eq!(grant.unwrap().email, "escrita@example.org");
+        let (grant, _) = sign_in(denied(), "");
+        assert_eq!(grant.err(), Some(NO_EMAIL));
+        let (grant, _) = sign_in(json_response("200 OK", r#"{"emailAddress":"a\r\nb"}"#), "");
+        assert_eq!(grant.err(), Some(NO_EMAIL));
+    }
+
+    #[test]
     fn ignores_bad_state_route_and_dropped_connection_then_accepts_valid_callback() {
         let reply = json_response(
             "200 OK",
@@ -1192,6 +1281,7 @@ mod tests {
         let endpoints = Endpoints {
             authorize: "https://example.invalid/auth".into(),
             token: format!("http://{address}/token"),
+            profile: None,
         };
         let result = refresh_at(
             Service::Google,
