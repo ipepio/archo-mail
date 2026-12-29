@@ -1,5 +1,5 @@
 //! Contra tests/mail-fixture.py: servidor y certificado de bucle local efímeros.
-use archo_post::{Account, Change, Letter};
+use archo_post::{Account, Change, Filter, Letter, Page, Start, INBOX};
 use std::path::{Path, PathBuf};
 
 fn endpoint(key: &str) -> String {
@@ -7,6 +7,10 @@ fn endpoint(key: &str) -> String {
         "127.0.0.1:{}",
         std::env::var(key).unwrap().parse::<u16>().unwrap()
     )
+}
+
+fn inbox(account: &Account) -> archo_post::Result<Page> {
+    account.page(INBOX, &Filter::default(), Start::Newest)
 }
 
 fn cert() -> PathBuf {
@@ -21,24 +25,24 @@ fn local_mail() {
     let account = |password: &str| {
         Account::new("a@example.org", password.into(), &incoming, &outgoing, true).unwrap()
     };
-    assert!(account("incorrecta").inbox().is_err());
+    assert!(inbox(&account("incorrecta")).is_err());
     let user = account("ejemplo");
-    let letters = user.inbox().unwrap();
+    let letters = inbox(&user).unwrap().letters;
     assert_eq!(letters.len(), 1);
     assert!(letters[0].unread);
     let id = letters[0].remote.unwrap();
-    let letter = user.read(id).unwrap();
+    let letter = user.read(INBOX, id).unwrap();
     assert_eq!(letter.subject, "Mensaje de prueba");
     assert_eq!(letter.content.unwrap().text.trim(), "Hola");
-    user.change(id, Change::Starred(true)).unwrap();
+    user.change(INBOX, id, Change::Starred(true)).unwrap();
     user.release();
     // El servidor corta la primera sesión nueva; la lectura siguiente se recupera sola.
-    assert_eq!(user.read(id).unwrap().subject, "Mensaje de prueba");
-    assert_eq!(user.read(id).unwrap().subject, "Mensaje de prueba");
+    assert_eq!(user.read(INBOX, id).unwrap().subject, "Mensaje de prueba");
+    assert_eq!(user.read(INBOX, id).unwrap().subject, "Mensaje de prueba");
     user.release();
     // Respuesta NO en una sesión reutilizada: se devuelve el error sin reintentar.
-    assert_eq!(user.read(id).unwrap().subject, "Mensaje de prueba");
-    assert!(user.read(id).is_err());
+    assert_eq!(user.read(INBOX, id).unwrap().subject, "Mensaje de prueba");
+    assert!(user.read(INBOX, id).is_err());
     let mut draft = Letter::mailto("mailto:b@example.org?subject=Respuesta&body=Recibido").unwrap();
     user.send(&draft).unwrap();
     draft.address = "rechazado@example.org".into();
@@ -62,13 +66,13 @@ fn local_oauth_xoauth2() {
         .unwrap()
     };
     let user = account("token-sintetico");
-    let letters = user.inbox().unwrap();
+    let letters = inbox(&user).unwrap().letters;
     assert_eq!(letters.len(), 1);
     let draft = Letter::mailto("mailto:b@example.org?subject=Respuesta&body=Recibido").unwrap();
     user.send(&draft).unwrap();
     user.release();
     let rejected = account("token-rechazado");
-    assert!(rejected.inbox().is_err());
+    assert!(inbox(&rejected).is_err());
     assert!(rejected.send(&draft).is_err());
 }
 

@@ -1,7 +1,9 @@
 //! Puente entre la vista web y archo-post. Los secretos no vuelven nunca a la vista.
+mod mail;
+mod message;
 mod store;
 
-use archo_post::{discover, oauth, vault, Account};
+use archo_post::{discover, oauth, vault, Account, Filter, Start, INBOX};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -22,6 +24,8 @@ struct Shared {
     live: Mutex<HashMap<String, Arc<Account>>>,
     /// Señal del acceso en curso; un acceso nuevo cancela el anterior.
     waiting: Mutex<Arc<AtomicBool>>,
+    /// Caché, adjuntos y estado de los comandos de correo.
+    mail: mail::Mail,
 }
 
 impl Shared {
@@ -88,7 +92,8 @@ impl From<&Profile> for Found {
 #[derive(Serialize)]
 struct Report {
     email: String,
-    messages: usize,
+    /// Mensajes que hay en Recibidos.
+    messages: u32,
     send: Option<&'static str>,
     remembered: Option<&'static str>,
 }
@@ -119,10 +124,12 @@ fn folder(app: &AppHandle) -> Reply<PathBuf> {
 }
 
 /// La red y el almacén del sistema bloquean: nunca en el hilo de la ventana.
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
+async fn blocking<T: Send + 'static, E: From<String> + Send + 'static>(
+    job: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
     tauri::async_runtime::spawn_blocking(job)
         .await
-        .map_err(|_| "La operación se interrumpió. Vuelve a intentarlo.".to_string())?
+        .map_err(|_| E::from("La operación se interrumpió. Vuelve a intentarlo.".to_string()))?
 }
 
 /// Comprueba lectura y envío, y solo entonces recuerda la cuenta.
@@ -133,7 +140,7 @@ fn adopt(
     secret: Option<&str>,
     cancel: &AtomicBool,
 ) -> Reply<Report> {
-    let letters = account.inbox().map_err(|error| {
+    let inbox = account.page(INBOX, &Filter::default(), Start::Newest).map_err(|error| {
         if profile.service == Some(Provider::Microsoft) && error != oauth::SIGN_IN_AGAIN {
             "Has iniciado sesión, pero Outlook no deja leer el correo desde otras apps. En outlook.com abre Configuración > Correo > Reenvío e IMAP, activa IMAP y vuelve a intentarlo.".to_string()
         } else {
@@ -151,10 +158,17 @@ fn adopt(
     let remembered = vault::save(&email, renewed.as_deref().or(secret).unwrap_or_default()).err();
     profile.remembered = remembered.is_none();
     store::upsert(&folder(app)?, profile)?;
-    lock(&app.state::<Shared>().live).insert(email.to_lowercase(), Arc::new(account));
+    let key = email.to_lowercase();
+    let shared = app.state::<Shared>();
+    if remembered.is_none() {
+        if let Some(token) = renewed {
+            shared.mail.note_saved(&key, &token);
+        }
+    }
+    lock(&shared.live).insert(key, Arc::new(account));
     Ok(Report {
         email,
-        messages: letters.len(),
+        messages: inbox.total,
         send,
         remembered,
     })
@@ -277,7 +291,13 @@ async fn accounts(app: AppHandle) -> Reply<Vec<Saved>> {
             let known = lock(&shared.live).contains_key(&key);
             let ready = known
                 || restore(&dir, &profile).is_some_and(|account| {
-                    lock(&shared.live).entry(key).or_insert(Arc::new(account));
+                    let account = Arc::new(account);
+                    if profile.remembered {
+                        if let Some(token) = account.refresh_token() {
+                            shared.mail.note_saved(&key, &token);
+                        }
+                    }
+                    lock(&shared.live).entry(key).or_insert(account);
                     true
                 });
             list.push(Saved {
@@ -300,11 +320,17 @@ async fn forget(app: AppHandle, email: String) -> Reply<()> {
             .iter()
             .any(|p| p.remembered && p.email.eq_ignore_ascii_case(&email));
         // Primero la clave: si el almacén está bloqueado, la cuenta sigue visible para reintentar.
-        if vault::forget(&email).is_err() && saved {
+        let shared = app.state::<Shared>();
+        let removed = shared
+            .mail
+            .forget_secret(&email, || vault::forget(&email));
+        if removed.is_err() && saved {
             return Err("No se pudo borrar la clave guardada. Desbloquea el almacén de claves del sistema y vuelve a intentarlo.".into());
         }
         store::remove(&dir, &email)?;
-        lock(&app.state::<Shared>().live).remove(&email.to_lowercase());
+        let key = email.to_lowercase();
+        lock(&shared.live).remove(&key);
+        shared.mail.forget_account(&key);
         Ok(())
     })
     .await
@@ -327,10 +353,31 @@ async fn open_help(app: AppHandle, email: String) -> Reply<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(message::plugin())
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
-            services, discover, sign_in, cancel, connect, accounts, forget, open_help
+            services,
+            discover,
+            sign_in,
+            cancel,
+            connect,
+            accounts,
+            forget,
+            open_help,
+            mail::folders,
+            mail::page,
+            mail::read,
+            mail::mark,
+            mail::send,
+            mail::pick_files,
+            mail::keep_files,
+            mail::drop_files,
+            mail::save_file,
+            mail::open_link,
+            mail::set_unsaved,
         ])
+        .on_window_event(mail::on_window_event)
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Correo");
 }

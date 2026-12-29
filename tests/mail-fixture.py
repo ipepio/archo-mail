@@ -27,10 +27,17 @@ def imap_command(conn, stream, tag, cmd):
     elif cmd == b'UID FETCH 71 (UID FLAGS)':
         conn.sendall(b'* 1 FETCH (UID 71 FLAGS (\\Flagged))\r\n')
     elif cmd.startswith((b'FETCH ', b'UID FETCH ')):
-        assert b'BODY.PEEK[]' in cmd
-        section = 'BODY[]<0>' if b'<0.' in cmd else 'BODY[]'
-        prefix = f'* 1 FETCH (UID 71 FLAGS () RFC822.SIZE {len(MESSAGE)} {section} {{{len(MESSAGE)}}}\r\n'
-        conn.sendall(prefix.encode() + MESSAGE + b')\r\n')
+        # La lista pide campos por su nombre y el principio del texto; abrir, el mensaje entero.
+        if b'BODY.PEEK[]' in cmd:
+            sections = [('BODY[]', MESSAGE)]
+        else:
+            assert b'BODY.PEEK[HEADER.FIELDS (FROM ' in cmd and b'BODY.PEEK[TEXT]<0.' in cmd
+            header, text = MESSAGE.split(b'\r\n\r\n', 1)
+            sections = [('BODY[HEADER.FIELDS (FROM SUBJECT)]', header + b'\r\n\r\n'), ('BODY[TEXT]<0>', text)]
+        conn.sendall(f'* 1 FETCH (UID 71 FLAGS () RFC822.SIZE {len(MESSAGE)}'.encode())
+        for name, data in sections:
+            conn.sendall(f' {name} {{{len(data)}}}\r\n'.encode() + data)
+        conn.sendall(b')\r\n')
     elif cmd == b'LOGOUT':
         conn.sendall(b'* BYE closing\r\n' + tag + b' OK logout\r\n')
         return False

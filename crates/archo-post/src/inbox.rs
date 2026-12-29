@@ -1,8 +1,13 @@
 use super::thread::{clip_chars, normalize_id, MAX_MESSAGE_CHARS, MAX_REFERENCES};
 use super::*;
+mod folders;
 #[cfg(test)]
 mod tests;
+use folders::{valid_path, Abilities};
+pub use folders::{Filter, Folder, FolderKind, Folders, INBOX};
+use html::Html;
 use imap::types::{Fetch, Flag};
+use mail_parser::{MessagePart, PartKind};
 use native_tls::{TlsConnector, TlsStream};
 use std::io;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -12,12 +17,23 @@ use std::time::{Duration, SystemTime};
 
 const MAX_MESSAGE: u32 = 12 * 1024 * 1024;
 const BUDGET: u64 = 16 * 1024 * 1024;
+const PAGE: u32 = 50;
+/// Los campos que se usan, por su nombre, y el principio del texto. Pedir los primeros bytes del
+/// mensaje no vale: las firmas y saltos entre servidores pueden ocupar más que el remitente.
+const HEAD: &str = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO REPLY-TO \
+SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO MIME-VERSION CONTENT-TYPE \
+CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.12288>)";
+const MAX_FILES: usize = 32;
+/// Archivos en total, con las imágenes que forman parte del texto.
+const MAX_PARTS: usize = 256;
 const REUSE: Duration = Duration::from_secs(90);
 const NETWORK: &str =
     "No se pudo contactar con IMAP. Revisa la red y el servidor y vuelve a intentarlo.";
 const PROTOCOL: &str =
     "No se pudo leer la respuesta de IMAP. Actualiza la bandeja para reintentar.";
 const STALE: &str = "El buzón ha cambiado. Actualiza la bandeja antes de continuar.";
+const SEARCH: &str =
+    "El servidor no pudo hacer esta búsqueda. Prueba con otras palabras o vuelve a intentarlo.";
 const CHANGE: &str =
     "El servidor no confirmó el cambio. Actualiza la bandeja y comprueba los permisos.";
 
@@ -50,8 +66,9 @@ impl<T: Write> Write for Limited<T> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Selected {
+    mailbox: String,
     writable: bool,
     validity: u32,
 }
@@ -60,6 +77,7 @@ pub(super) struct Live<S: Read + Write = TlsStream<TcpStream>> {
     session: imap::Session<Limited<S>>,
     budget: Arc<AtomicU64>,
     selected: Option<Selected>,
+    abilities: Option<Abilities>,
     used: SystemTime,
 }
 
@@ -119,6 +137,83 @@ impl RemoteId {
             size,
         }
     }
+}
+
+/// Texto opaco para vistas que no comparten tipos con Rust.
+impl std::fmt::Display for RemoteId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.validity, self.uid, self.size)
+    }
+}
+
+impl std::str::FromStr for RemoteId {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let mut parts = value.split('.').map(|part| part.parse().ok());
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(Some(validity)), Some(Some(uid)), Some(Some(size)), None) => {
+                Ok(Self::new(validity, uid, size))
+            }
+            _ => Err(STALE),
+        }
+    }
+}
+
+/// El mensaje más antiguo ya entregado de una carpeta: desde ahí sigue la página siguiente.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    validity: u32,
+    uid: u32,
+    seq: u32,
+}
+
+impl std::fmt::Display for Position {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.validity, self.uid, self.seq)
+    }
+}
+
+impl std::str::FromStr for Position {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let id: RemoteId = value.parse()?;
+        Ok(Self {
+            validity: id.validity,
+            uid: id.uid,
+            seq: id.size,
+        })
+    }
+}
+
+/// Desde dónde se pide una página.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    #[default]
+    Newest,
+    /// Los siguientes más antiguos.
+    After(Position),
+    /// Otra vez los más nuevos, y el estado de los ya entregados hasta esa posición.
+    Again(Position),
+}
+
+/// Estado actual de un mensaje que quien pide ya tenía.
+pub struct Status {
+    pub id: RemoteId,
+    pub unread: bool,
+    pub starred: bool,
+}
+
+#[derive(Default)]
+pub struct Page {
+    pub letters: Vec<Letter>,
+    /// Solo con `Start::Again`: los anteriores a esta página que siguen en el servidor.
+    pub kept: Vec<Status>,
+    /// Mensajes de la carpeta o de la búsqueda completa, no solo de esta página.
+    pub total: u32,
+    pub position: Option<Position>,
+    pub more: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -196,6 +291,7 @@ impl Account {
             session,
             budget,
             selected: None,
+            abilities: None,
             used: SystemTime::now(),
         })
     }
@@ -256,15 +352,22 @@ impl Account {
         }
     }
 
-    pub fn inbox(&self) -> Result<Vec<Letter>> {
-        self.perform(snapshot)
+    pub fn folders(&self) -> Result<Folders> {
+        self.perform(folders::folders)
     }
 
-    pub fn read(&self, id: RemoteId) -> Result<Letter> {
+    /// Una página de la carpeta, de los mensajes más nuevos a los más antiguos.
+    pub fn page(&self, mailbox: &str, filter: &Filter, start: Start) -> Result<Page> {
+        check_mailbox(mailbox)?;
+        self.perform(|live| page(live, mailbox, filter, start))
+    }
+
+    pub fn read(&self, mailbox: &str, id: RemoteId) -> Result<Letter> {
+        check_mailbox(mailbox)?;
         if id.size > MAX_MESSAGE {
             return Err("Este mensaje supera los 12 MiB. Ábrelo en el correo de tu proveedor.");
         }
-        self.perform(|live| read_message(live, id))
+        self.perform(|live| read_message(live, mailbox, id))
     }
 
     /// Cierra la conexión IMAP conservada, si la hay. Bloqueante, como el resto.
@@ -281,64 +384,278 @@ impl Account {
         }
     }
 
-    pub fn change(&self, id: RemoteId, change: Change) -> Result<()> {
-        self.perform(|live| store(live, id, change))
+    pub fn change(&self, mailbox: &str, id: RemoteId, change: Change) -> Result<()> {
+        check_mailbox(mailbox)?;
+        self.perform(|live| store(live, mailbox, id, change))
     }
 }
 
-fn snapshot<S: Read + Write>(live: &mut Live<S>) -> std::result::Result<Vec<Letter>, Fault> {
-    let mailbox = live
-        .session
-        .examine("INBOX")
-        .map_err(|err| fault(err, PROTOCOL))?;
-    let validity = mailbox.uid_validity;
-    live.selected = validity.map(|validity| Selected {
-        writable: false,
+fn check_mailbox(mailbox: &str) -> Result<()> {
+    if valid_path(mailbox) {
+        Ok(())
+    } else {
+        Err("Esa carpeta no está disponible. Actualiza la bandeja.")
+    }
+}
+
+/// Abre la carpeta y devuelve su validez y cuántos mensajes tiene.
+fn open<S: Read + Write>(
+    live: &mut Live<S>,
+    mailbox: &str,
+    writable: bool,
+    message: &'static str,
+) -> std::result::Result<(Option<u32>, u32), Fault> {
+    // Si falla, el servidor deja de tener carpeta abierta.
+    live.selected = None;
+    let opened = if writable {
+        live.session.select(mailbox)
+    } else {
+        live.session.examine(mailbox)
+    }
+    .map_err(|err| fault(err, message))?;
+    live.selected = opened.uid_validity.map(|validity| Selected {
+        mailbox: mailbox.to_string(),
+        writable,
         validity,
     });
-    if mailbox.exists == 0 {
-        return Ok(Vec::new());
+    Ok((opened.uid_validity, opened.exists))
+}
+
+/// Deja abierta la carpeta del mensaje, sin repetir la orden si ya lo está.
+fn enter<S: Read + Write>(
+    live: &mut Live<S>,
+    mailbox: &str,
+    validity: u32,
+    writable: bool,
+    message: &'static str,
+) -> std::result::Result<(), Fault> {
+    let current = match &live.selected {
+        Some(selected) if selected.mailbox == mailbox && (selected.writable || !writable) => {
+            Some(selected.validity)
+        }
+        _ => None,
+    };
+    let current = match current {
+        Some(current) => Some(current),
+        None => open(live, mailbox, writable, message)?.0,
+    };
+    if current == Some(validity) {
+        Ok(())
+    } else {
+        Err(Fault::Answer(STALE))
+    }
+}
+
+fn abilities<S: Read + Write>(live: &mut Live<S>) -> std::result::Result<Abilities, Fault> {
+    if let Some(known) = live.abilities {
+        return Ok(known);
+    }
+    let found = live
+        .session
+        .capabilities()
+        .map_err(|err| fault(err, PROTOCOL))?;
+    let known = Abilities {
+        gmail: found.has_str("X-GM-EXT-1"),
+        literals: found.has_str("LITERAL+"),
+    };
+    live.abilities = Some(known);
+    Ok(known)
+}
+
+fn page<S: Read + Write>(
+    live: &mut Live<S>,
+    mailbox: &str,
+    filter: &Filter,
+    start: Start,
+) -> std::result::Result<Page, Fault> {
+    let (validity, exists) = open(live, mailbox, false, PROTOCOL)?;
+    if exists == 0 {
+        return Ok(Page::default());
     }
     let validity = validity.ok_or(Fault::Answer(PROTOCOL))?;
-    let range = format!("{}:*", mailbox.exists.saturating_sub(49).max(1));
+    let (after, known) = match start {
+        Start::Newest => (None, None),
+        Start::After(position) if position.validity == validity => (Some(position), None),
+        Start::After(_) => return Err(Fault::Answer(STALE)),
+        // El servidor ha renumerado la carpeta: lo que se tenía ya no sirve y se empieza.
+        Start::Again(position) => (None, Some(position).filter(|p| p.validity == validity)),
+    };
+    let known_abilities = if filter.searches() {
+        abilities(live)?
+    } else {
+        Abilities::default()
+    };
+    match filter.criteria(known_abilities) {
+        None => whole(live, validity, exists, after, known),
+        Some(criteria) => matching(live, validity, &criteria, after, known),
+    }
+}
+
+/// Carpeta entera, por número de orden: así no hay que pedir la lista de todos los mensajes.
+/// Si se borra alguno entre dos páginas, los números bajan: puede repetirse un mensaje, que
+/// aquí se descarta, pero nunca saltarse.
+fn whole<S: Read + Write>(
+    live: &mut Live<S>,
+    validity: u32,
+    exists: u32,
+    after: Option<Position>,
+    known: Option<Position>,
+) -> std::result::Result<Page, Fault> {
+    let mut top = after.map_or(exists, |p| p.seq.saturating_sub(1).min(exists));
+    let mut page = Page {
+        total: exists,
+        position: after,
+        ..Default::default()
+    };
+    while top > 0 && page.letters.is_empty() {
+        let low = top.saturating_sub(PAGE - 1).max(1);
+        let rows = live
+            .session
+            .fetch(format!("{low}:{top}"), HEAD)
+            .map_err(|err| fault(err, PROTOCOL))?;
+        let letters = parse_rows(&rows, validity)?;
+        if letters.is_empty() {
+            return Err(Fault::Answer(STALE));
+        }
+        page.letters = letters
+            .into_iter()
+            .filter(|letter| after.is_none_or(|p| uid_of(letter) < p.uid))
+            .collect();
+        let oldest = page.letters.iter().map(uid_of).min();
+        page.position = Some(Position {
+            validity,
+            uid: oldest.or(after.map(|p| p.uid)).unwrap_or(1),
+            seq: low,
+        });
+        top = low - 1;
+    }
+    page.more = top > 0;
+    keep(live, &mut page, known, None)?;
+    Ok(page)
+}
+
+/// Mensajes que cumplen un criterio, por identificador.
+fn matching<S: Read + Write>(
+    live: &mut Live<S>,
+    validity: u32,
+    criteria: &str,
+    after: Option<Position>,
+    known: Option<Position>,
+) -> std::result::Result<Page, Fault> {
+    let found = live
+        .session
+        .uid_search(criteria)
+        .map_err(|err| fault(err, SEARCH))?;
+    let mut uids: Vec<u32> = found.iter().copied().collect();
+    uids.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
+    let mut page = Page {
+        total: u32::try_from(uids.len()).unwrap_or(u32::MAX),
+        position: after,
+        ..Default::default()
+    };
+    if let Some(after) = after {
+        uids.retain(|uid| *uid < after.uid);
+    }
+    page.more = uids.len() > PAGE as usize;
+    uids.truncate(PAGE as usize);
+    let Some(oldest) = uids.last().copied() else {
+        return Ok(page);
+    };
+    let set = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     let rows = live
         .session
-        .fetch(range, "(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.8192>)")
+        .uid_fetch(set, HEAD)
         .map_err(|err| fault(err, PROTOCOL))?;
+    page.letters = parse_rows(&rows, validity)?;
+    page.position = Some(Position {
+        validity,
+        uid: oldest,
+        seq: 1,
+    });
+    keep(live, &mut page, known, Some(&found))?;
+    Ok(page)
+}
+
+/// Estado de los mensajes ya entregados que quedan por debajo de la página recién pedida.
+fn keep<S: Read + Write>(
+    live: &mut Live<S>,
+    page: &mut Page,
+    known: Option<Position>,
+    matches: Option<&std::collections::HashSet<u32>>,
+) -> std::result::Result<(), Fault> {
+    let (Some(known), Some(first)) = (known, page.position) else {
+        return Ok(());
+    };
+    if known.uid >= first.uid {
+        return Ok(());
+    }
+    let rows = live
+        .session
+        .uid_fetch(
+            format!("{}:{}", known.uid, first.uid - 1),
+            "(UID FLAGS RFC822.SIZE)",
+        )
+        .map_err(|err| fault(err, PROTOCOL))?;
+    let mut lowest = None;
+    for row in rows.iter() {
+        let (Some(uid), Some(size)) = (row.uid, row.size) else {
+            continue;
+        };
+        if uid < known.uid || uid >= first.uid || matches.is_some_and(|set| !set.contains(&uid)) {
+            continue;
+        }
+        lowest = Some(lowest.map_or(row.message, |seq: u32| seq.min(row.message)));
+        page.kept.push(Status {
+            id: RemoteId::new(first.validity, uid, size),
+            unread: !row.flags().contains(&Flag::Seen),
+            starred: row.flags().contains(&Flag::Flagged),
+        });
+    }
+    if let Some(seq) = lowest {
+        page.position = Some(Position { seq, ..known });
+        page.more = match matches {
+            Some(set) => set.iter().any(|uid| *uid < known.uid),
+            None => seq > 1,
+        };
+    }
+    Ok(())
+}
+
+fn uid_of(letter: &Letter) -> u32 {
+    letter.remote.map_or(0, |id| id.uid)
+}
+
+/// Las filas sin cabecera son avisos de otros mensajes que el servidor puede intercalar.
+fn parse_rows(
+    rows: &imap::types::Fetches,
+    validity: u32,
+) -> std::result::Result<Vec<Letter>, Fault> {
     let mut letters = rows
         .iter()
-        .filter(|row| row.body().is_some())
-        .take(50)
+        .filter(|row| row.header().is_some())
+        .take(PAGE as usize)
         .map(|row| parse(row, validity, false).map_err(Fault::Answer))
         .collect::<std::result::Result<Vec<_>, Fault>>()?;
-    if letters.is_empty() {
-        return Err(Fault::Answer(STALE));
-    }
-    letters.sort_by_key(|letter| std::cmp::Reverse(letter.remote.map(|id| id.uid)));
+    letters.sort_by_key(|letter| std::cmp::Reverse(uid_of(letter)));
     Ok(letters)
 }
 
 fn read_message<S: Read + Write>(
     live: &mut Live<S>,
+    mailbox: &str,
     id: RemoteId,
 ) -> std::result::Result<Letter, Fault> {
-    if live.selected.map(|selected| selected.validity) != Some(id.validity) {
-        let mailbox = live
-            .session
-            .examine("INBOX")
-            .map_err(|err| fault(err, PROTOCOL))?;
-        let validity = mailbox.uid_validity;
-        live.selected = validity.map(|validity| Selected {
-            writable: false,
-            validity,
-        });
-        if validity != Some(id.validity) {
-            return Err(Fault::Answer(STALE));
-        }
-    }
+    enter(live, mailbox, id.validity, false, PROTOCOL)?;
     let rows = live
         .session
-        .uid_fetch(id.uid.to_string(), "(UID FLAGS RFC822.SIZE BODY.PEEK[])")
+        .uid_fetch(
+            id.uid.to_string(),
+            "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[])",
+        )
         .map_err(|err| fault(err, PROTOCOL))?;
     let row = rows
         .iter()
@@ -349,35 +666,11 @@ fn read_message<S: Read + Write>(
 
 fn store<S: Read + Write>(
     live: &mut Live<S>,
+    mailbox: &str,
     id: RemoteId,
     change: Change,
 ) -> std::result::Result<(), Fault> {
-    let select = match live.selected {
-        Some(Selected {
-            writable: true,
-            validity,
-        }) => {
-            if validity != id.validity {
-                return Err(Fault::Answer(STALE));
-            }
-            false
-        }
-        _ => true,
-    };
-    if select {
-        let mailbox = live
-            .session
-            .select("INBOX")
-            .map_err(|err| fault(err, CHANGE))?;
-        let validity = mailbox.uid_validity;
-        live.selected = validity.map(|validity| Selected {
-            writable: true,
-            validity,
-        });
-        if validity != Some(id.validity) {
-            return Err(Fault::Answer(STALE));
-        }
-    }
+    enter(live, mailbox, id.validity, true, CHANGE)?;
     let (flag, set, name) = match change {
         Change::Unread(unread) => (Flag::Seen, !unread, "\\Seen"),
         Change::Starred(starred) => (Flag::Flagged, starred, "\\Flagged"),
@@ -412,10 +705,21 @@ fn field(s: &str) -> String {
 
 fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
     let size = row.size.ok_or(PROTOCOL)?;
-    let bytes = row.body().ok_or(PROTOCOL)?;
-    if full && (size > MAX_MESSAGE || bytes.len() != size as usize) {
-        return Err(PROTOCOL);
-    }
+    let joined;
+    let bytes = if full {
+        let bytes = row.body().ok_or(PROTOCOL)?;
+        if size > MAX_MESSAGE || bytes.len() != size as usize {
+            return Err(PROTOCOL);
+        }
+        bytes
+    } else {
+        joined = [
+            row.header().ok_or(PROTOCOL)?,
+            row.text().unwrap_or_default(),
+        ]
+        .concat();
+        &joined
+    };
     let mut letter = Letter {
         remote: Some(RemoteId {
             validity,
@@ -424,6 +728,8 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         }),
         unread: !row.flags().contains(&Flag::Seen),
         starred: row.flags().contains(&Flag::Flagged),
+        // La llegada ordena la carpeta; la fecha del mensaje la escribe quien lo envía.
+        date: row.internal_date().map_or(0, |date| date.timestamp()),
         ..Default::default()
     };
     // Un encabezado truncado no impide abrir el resto del buzón.
@@ -437,6 +743,10 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         letter.name = field(from.name().unwrap_or_default());
         letter.address = field(from.address().unwrap_or_default());
     }
+    if let Some(to) = msg.to().and_then(|v| v.first()) {
+        letter.to_name = field(to.name().unwrap_or_default());
+        letter.to_address = field(to.address().unwrap_or_default());
+    }
     letter.reply_to = msg
         .reply_to()
         .and_then(|v| v.first())
@@ -444,7 +754,9 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         .map(field)
         .unwrap_or_default();
     letter.subject = field(msg.subject().unwrap_or_default());
-    letter.date = msg.date().map_or(0, |d| d.to_timestamp());
+    if letter.date == 0 {
+        letter.date = msg.date().map_or(0, |d| d.to_timestamp());
+    }
     letter.message_id = msg.message_id().and_then(normalize_id);
     let mut references = Vec::new();
     if let Some(list) = msg.references() {
@@ -469,10 +781,15 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         references.drain(..extra);
     }
     letter.references = references;
-    let preview = msg.body_preview(512).unwrap_or_default().replace('\0', "");
-    letter.preview = preview
+    letter.preview = msg
+        .body_preview(1024)
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !invisible(*c))
+        .collect::<String>()
         .split_whitespace()
         .take(32)
+        .map(short_link)
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
@@ -484,16 +801,7 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         MAX_MESSAGE_CHARS,
     );
     if full {
-        let mut files = Vec::new();
-        if msg.attachments().len() > 32 {
-            return Err("Más de 32 adjuntos. Abre el mensaje en el correo de tu proveedor.");
-        }
-        for part in msg.attachments() {
-            files.push(Attachment {
-                name: file_name(part.attachment_name().unwrap_or_default()),
-                data: part.decoded().into_owned().into(),
-            });
-        }
+        let (files, html) = contents(&msg)?;
         let end = full_text.floor_char_boundary(MAX_BODY.min(full_text.len()));
         let mut text = full_text[..end].replace('\0', "").replace("\r\n", "\n");
         if end < full_text.len() {
@@ -501,9 +809,84 @@ fn parse(row: &Fetch<'_>, validity: u32, full: bool) -> Result<Letter> {
         }
         letter.content = Some(Content {
             text,
+            html,
             files,
             message_id: msg.message_id().map(field),
         });
     }
     Ok(letter)
+}
+
+/// Relleno que algunos boletines ponen para que la vista previa no siga con el texto.
+fn invisible(c: char) -> bool {
+    matches!(c, '\0' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+        | '\u{2060}'..='\u{2064}' | '\u{feff}')
+}
+
+/// En la vista previa, de una dirección web basta el servidor: las de seguimiento la llenan.
+fn short_link(word: &str) -> &str {
+    let host = word
+        .split_once("https://")
+        .or_else(|| word.split_once("http://"))
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    host.filter(|host| !host.is_empty()).unwrap_or(word)
+}
+
+/// Archivos del mensaje y su versión HTML, si la tiene.
+fn contents(msg: &mail_parser::Message<'_>) -> Result<(Vec<Attachment>, Option<Html>)> {
+    const TOO_MANY: &str = "Más de 32 adjuntos. Abre el mensaje en el correo de tu proveedor.";
+    let is_media = |part: &MessagePart<'_>| !part.is_text() && !part.is_multipart();
+    let mut parts: Vec<MessagePart<'_>> = msg.attachments().collect();
+    // Una foto entre dos textos es parte del cuerpo, no un adjunto: también hay que ofrecerla.
+    for part in msg.html_body().chain(msg.text_body()).filter(is_media) {
+        if !parts.iter().any(|known| known.id() == part.id()) {
+            parts.push(part);
+        }
+    }
+    if parts.len() > MAX_PARTS {
+        return Err(TOO_MANY);
+    }
+    let html = msg
+        .html_body()
+        .any(|part| matches!(part.kind(), PartKind::Html))
+        .then(|| {
+            let texts: Vec<_> = msg.html_body().map(|part| part.text()).collect();
+            let pieces: Vec<html::Part<'_>> = msg
+                .html_body()
+                .zip(&texts)
+                .filter_map(|(part, text)| match (part.kind(), text) {
+                    (PartKind::Html, Some(text)) => Some(html::Part::Html(text)),
+                    (PartKind::Text, Some(text)) => Some(html::Part::Text(text)),
+                    _ if part
+                        .content_type()
+                        .is_some_and(|t| t.ctype().eq_ignore_ascii_case("image")) =>
+                    {
+                        let index = parts.iter().position(|known| known.id() == part.id())?;
+                        Some(html::Part::Image(index))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let ids: Vec<(String, usize)> = parts
+                .iter()
+                .enumerate()
+                .filter_map(|(index, part)| {
+                    let id = part.content_id()?.trim().trim_matches(['<', '>']);
+                    Some((id.to_string(), index))
+                })
+                .collect();
+            html::clean(&pieces, &ids)
+        });
+    let shown = html.as_ref().map_or(0, |html| html.images.len());
+    if parts.len() - shown > MAX_FILES {
+        return Err(TOO_MANY);
+    }
+    let files = parts
+        .iter()
+        .map(|part| Attachment {
+            name: file_name(part.attachment_name().unwrap_or_default()),
+            data: part.decoded().into_owned().into(),
+        })
+        .collect();
+    Ok((files, html))
 }

@@ -1,6 +1,7 @@
 //! Operaciones bloqueantes, para ejecutar fuera de GTK. Nunca se propagan textos del servidor.
 pub mod ai;
 pub mod discover;
+pub mod html;
 mod inbox;
 pub mod oauth;
 mod providers;
@@ -19,7 +20,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub use inbox::{Change, RemoteId};
+pub use inbox::{
+    Change, Filter, Folder, FolderKind, Folders, Page, Position, RemoteId, Start, Status, INBOX,
+};
 pub type Result<T> = std::result::Result<T, &'static str>;
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// Margen para no empezar una operación con un token a punto de caducar.
@@ -191,6 +194,9 @@ pub struct Letter {
     pub remote: Option<RemoteId>,
     pub name: String,
     pub address: String,
+    /// Primer destinatario: es lo que identifica un mensaje enviado.
+    pub to_name: String,
+    pub to_address: String,
     pub reply_to: String,
     pub subject: String,
     pub date: i64,
@@ -206,6 +212,8 @@ pub struct Letter {
 #[derive(Clone, Default)]
 pub struct Content {
     pub text: String,
+    /// Solo si el mensaje trae una versión HTML; `text` está siempre.
+    pub html: Option<html::Html>,
     pub files: Vec<Attachment>,
     pub message_id: Option<String>,
 }
