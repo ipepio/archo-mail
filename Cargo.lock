@@ -97,6 +97,7 @@ dependencies = [
  "native-tls",
  "percent-encoding",
  "quick-xml 0.41.0",
+ "secret-service",
  "serde_json",
  "sha2",
  "ureq",

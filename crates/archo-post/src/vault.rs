@@ -7,6 +7,9 @@ const SERVICE: &str = "org.archo.mail";
 
 /// El equipo no tiene almacén de claves o está bloqueado.
 pub const UNAVAILABLE: &str = "Este equipo no tiene un almacén de claves disponible. Tendrás que volver a entrar al abrir Correo.";
+/// Se canceló el diálogo del sistema que lo crea.
+const NOT_CREATED: &str =
+    "No se ha creado el almacén de claves, así que tendrás que volver a entrar al abrir Correo.";
 const NOT_TEXT: &str =
     "La clave guardada para esta cuenta no se puede leer. Vuelve a entrar al abrir Correo.";
 const NO_ACCOUNT: &str = "Falta la dirección de la cuenta.";
@@ -24,10 +27,44 @@ pub fn load(email: &str) -> Result<Option<String>> {
     }
 }
 
+/// Puede abrir el diálogo del sistema para crear o desbloquear el almacén, y esperar a él.
 pub fn save(email: &str, secret: &str) -> Result<()> {
-    open(email)?
-        .set_secret(secret.as_bytes())
-        .map_err(translate)
+    let entry = open(email)?;
+    match entry.set_secret(secret.as_bytes()) {
+        // En un escritorio recién instalado el servicio funciona, pero no hay dónde guardar.
+        Err(_) if create_default()? => entry.set_secret(secret.as_bytes()).map_err(translate),
+        result => result.map_err(translate),
+    }
+}
+
+/// Crea el depósito predeterminado si falta. `false` si ya existía: el fallo era otro.
+/// La contraseña la pide el sistema; Correo no llega a verla.
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+))]
+fn create_default() -> Result<bool> {
+    use secret_service::{blocking::SecretService, EncryptionType, Error};
+    // Por esta conexión no viaja ningún secreto.
+    let service = SecretService::connect(EncryptionType::Plain).map_err(|_| UNAVAILABLE)?;
+    match service.get_default_collection() {
+        Err(Error::NoResult) => {}
+        Err(_) => return Err(UNAVAILABLE),
+        Ok(_) => return Ok(false),
+    }
+    let created = service.create_collection("Claves", "default").map(|_| true);
+    created.map_err(|error| match error {
+        Error::Prompt => NOT_CREATED,
+        _ => UNAVAILABLE,
+    })
+}
+
+#[cfg(not(all(
+    unix,
+    not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+)))]
+fn create_default() -> Result<bool> {
+    Ok(false)
 }
 
 /// Borrar algo que no existe es un éxito.
