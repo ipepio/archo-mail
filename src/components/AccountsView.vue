@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Saved } from '../api.ts'
 import { accountState } from '../flow.ts'
+import { alwaysImages } from '../mail/images.ts'
 
 const props = defineProps<{
   accounts: Saved[] | null
@@ -167,6 +168,14 @@ watch(
       <button ref="addButton" class="btn btn-primary" type="button" @click="emit('add')">
         Añadir cuenta
       </button>
+
+      <label v-if="rows.length > 0" class="option">
+        <input v-model="alwaysImages" class="option-box" type="checkbox" />
+        <span class="option-body">
+          <span class="option-label">Mostrar siempre las imágenes de los mensajes</span>
+          <span class="option-detail">Quien los envía puede saber cuándo los abres.</span>
+        </span>
+      </label>
     </template>
   </div>
 </template>

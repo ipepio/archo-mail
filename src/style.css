@@ -255,6 +255,25 @@ body {
 
 .btn-service:focus-visible { outline-color: var(--archo_focus_ring); outline-offset: 2px; }
 
+.btn-service-quiet { gap: 8px; }
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--archo_text_secondary);
+}
+
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--archo_border_subtle);
+}
+
 .btn-danger {
   color: var(--archo_status_fg);
   background: var(--archo_danger);
@@ -270,6 +289,42 @@ body {
   padding: 0 10px;
   font-size: 13px;
   border-color: transparent;
+}
+
+.option {
+  display: flex;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--archo_border_subtle);
+  cursor: pointer;
+}
+
+.option-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--archo_accent);
+  cursor: inherit;
+}
+
+.option-box:focus-visible {
+  outline: 2px solid var(--archo_focus_ring);
+  outline-offset: 2px;
+}
+
+.option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.option-label { font-size: 13px; }
+
+.option-detail {
+  font-size: 12px;
+  color: var(--archo_text_secondary);
 }
 
 .link {

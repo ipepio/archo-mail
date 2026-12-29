@@ -1,0 +1,492 @@
+/* Redactor de Correo: flotante no modal, ampliado, minimizado y pantalla completa.
+   Un solo árbol: la presentación se cambia con clases en `.compose`. El tamaño va
+   por variables CSS escritas desde CSSOM, nunca con `style=""`. */
+
+.compose {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.compose-shade {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--archo_settings_sidebar) 78%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 140ms ease-out;
+}
+
+.compose-full .compose-shade {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.compose-panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  pointer-events: auto;
+  overflow: hidden;
+  color: var(--archo_text_primary);
+  background: var(--archo_settings_card);
+  border: 1px solid var(--archo_border_strong);
+  border-radius: 16px;
+  box-shadow: 0 12px 36px var(--archo_shadow_strong), inset 0 1px 0 var(--archo_border_specular);
+  animation: compose-in 140ms ease-out;
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+}
+
+@keyframes compose-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Flotante: abajo a la derecha, solo su rectángulo -------------------------- */
+
+.compose-float .compose-panel {
+  right: 16px;
+  bottom: 16px;
+  width: var(--w, 520px);
+  height: var(--h, 480px);
+}
+
+.compose-panel:focus,
+.compose-confirm:focus { outline: none; }
+
+.compose-narrow.compose-float .compose-panel {
+  left: var(--rail, 0px);
+  right: 0;
+  width: auto;
+}
+
+/* Minimizado: franja inferior con el asunto --------------------------------- */
+
+.compose-mini .compose-panel {
+  right: 16px;
+  bottom: 16px;
+  width: var(--w, 520px);
+  height: auto;
+}
+
+.compose-narrow.compose-mini .compose-panel {
+  left: var(--rail, 0px);
+  right: 0;
+  width: auto;
+}
+
+.compose-mini .compose-head {
+  border-bottom: 0;
+}
+
+.compose-mini .compose-head-bar,
+.compose-mini .compose-scroll,
+.compose-mini .compose-confirm,
+.compose-mini .compose-foot {
+  display: none;
+}
+
+.compose-strip {
+  display: none;
+}
+
+.compose-mini .compose-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--archo_text_primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.compose-mini .compose-strip:hover { background: var(--archo_surface_hover); }
+.compose-mini .compose-strip:active { background: var(--archo_surface_active); }
+
+.compose-strip:focus-visible {
+  outline: 2px solid var(--archo_focus_ring);
+  outline-offset: -2px;
+}
+
+.compose-strip-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-strip-note {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--archo_text_secondary);
+}
+
+.compose-strip-bad { color: var(--archo_danger); }
+
+/* Ampliado: ocupa la ventana menos la barra lateral ------------------------- */
+
+.compose-max .compose-panel {
+  left: var(--rail, 0px);
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Pantalla completa: panel centrado sobre un velo que bloquea el fondo ----- */
+
+.compose-full .compose-panel {
+  position: fixed;
+  top: 24px;
+  bottom: 24px;
+  left: 24px;
+  right: 24px;
+  width: min(900px, calc(100% - 48px));
+  height: min(760px, calc(100% - 48px));
+  margin: auto;
+  box-shadow: 0 24px 64px var(--archo_shadow_strong), inset 0 1px 0 var(--archo_border_specular);
+}
+
+.compose-dragging .compose-panel {
+  transition: none;
+  animation: none;
+}
+
+/* Cabecera ------------------------------------------------------------------- */
+
+.compose-head {
+  flex: none;
+  background: color-mix(in srgb, var(--archo_accent_text) 9%, transparent);
+  border-bottom: 1px solid var(--archo_border_subtle);
+}
+
+.compose-head-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 6px 8px;
+}
+
+.compose-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compose-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.compose-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--archo_text_primary);
+  cursor: pointer;
+}
+
+.compose-tool:not(:disabled):hover { background: var(--archo_surface_hover); }
+.compose-tool:not(:disabled):active { background: var(--archo_surface_active); }
+.compose-tool:disabled { opacity: 0.45; cursor: default; }
+
+.compose-tool:focus-visible {
+  outline: 2px solid var(--archo_focus_ring);
+  outline-offset: -2px;
+}
+
+.compose-grip { color: var(--archo_text_secondary); cursor: nwse-resize; touch-action: none; }
+.compose-grip:hover { color: var(--archo_accent_text); }
+
+.compose-max .compose-grip,
+.compose-full .compose-grip,
+.compose-full .compose-mini-btn,
+.compose-full .compose-expand {
+  display: none;
+}
+
+.compose-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Cuerpo: se encoge y se desplaza; cabecera y pie quedan fijos -------------- */
+
+.compose-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.compose-alert {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 16px 0;
+}
+
+.compose-alert .compose-icon { margin-top: 2px; color: var(--archo_danger); }
+
+.compose-alert-text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compose-rows {
+  flex: none;
+  padding: 0 16px;
+}
+
+.compose-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--archo_border);
+}
+
+.compose-mini .compose-row,
+.compose-row:last-child { border-bottom-color: var(--archo_border_subtle); }
+
+.compose-label {
+  flex: none;
+  width: 52px;
+  font-size: 13px;
+  color: var(--archo_text_secondary);
+}
+
+.compose-value,
+.compose-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--archo_text_primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.compose-value {
+  line-height: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--archo_text_secondary);
+}
+
+.compose-input::placeholder {
+  color: var(--archo_text_secondary);
+  opacity: 1;
+}
+
+.compose-input:hover:not(:read-only) {
+  background: color-mix(in srgb, var(--archo_text_primary) 3.5%, transparent);
+}
+
+.compose-input:focus {
+  outline: 2px solid var(--archo_focus_ring);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--archo_text_primary) 3.5%, transparent);
+}
+
+.compose-input[aria-invalid="true"] { color: var(--archo_danger); }
+
+.compose-note {
+  flex: none;
+  margin: 0;
+  padding: 4px 0 0 64px;
+  font-size: 12px;
+  color: var(--archo_warning);
+  overflow-wrap: anywhere;
+}
+
+.compose-text {
+  flex: 1 1 auto;
+  min-height: 96px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--archo_text_primary);
+  font: inherit;
+  font-size: 14px;
+  resize: none;
+  overflow-y: auto;
+}
+
+.compose-text::placeholder {
+  color: var(--archo_text_secondary);
+  opacity: 1;
+}
+
+.compose-text:focus {
+  outline: 2px solid var(--archo_focus_ring);
+  outline-offset: -2px;
+}
+
+/* Adjuntos ------------------------------------------------------------------- */
+
+.compose-files {
+  flex: none;
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.compose-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 13px;
+}
+
+.compose-file > .compose-icon { color: var(--archo_text_secondary); }
+
+.compose-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.compose-file-size {
+  flex: none;
+  font-size: 12px;
+  color: var(--archo_text_secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.compose-file-drop {
+  width: 26px;
+  height: 26px;
+  color: var(--archo_text_secondary);
+}
+
+/* Confirmación en línea y pie ------------------------------------------------ */
+
+.compose-confirm {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--archo_border_subtle);
+}
+
+.compose-confirm-text {
+  flex: 1 1 140px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--archo_text_primary);
+  overflow-wrap: anywhere;
+}
+
+.compose-confirm-actions {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+
+.compose-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--archo_border_subtle);
+}
+
+.compose .compose-send {
+  width: auto;
+  padding: 0 18px;
+  border-radius: 999px;
+}
+
+.compose-discard {
+  margin-left: auto;
+}
+
+.compose-discard:not(:disabled):hover {
+  color: var(--archo_danger);
+  background: color-mix(in srgb, var(--archo_danger) 12%, transparent);
+}
+
+/* Pantalla completa: más aire para escribir ---------------------------------- */
+
+.compose-full .compose-head-bar { padding: 8px 16px; }
+.compose-full .compose-title { font-size: 14px; }
+.compose-full .compose-rows { padding: 0 24px; }
+.compose-full .compose-row { min-height: 40px; }
+.compose-full .compose-text { padding: 16px 24px; }
+.compose-full .compose-files { padding: 0 24px 8px; }
+.compose-full .compose-foot { padding: 10px 20px; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .compose-shade { background: var(--archo_settings_sidebar); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compose-panel,
+  .compose-shade {
+    animation: none;
+    transition: none;
+  }
+}

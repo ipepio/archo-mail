@@ -17,7 +17,7 @@ import {
   planAppPassword,
   planService,
   providerName,
-  recentMessages,
+  inboxMessages,
   resultChecks,
   signInButton,
   statusText,
@@ -157,10 +157,10 @@ test('statusText describe cada espera', () => {
   assert.match(statusText('help'), /Abriendo/)
 })
 
-test('recentMessages cuenta bien singular, plural y vacío', () => {
-  assert.equal(recentMessages(0), 'Sin mensajes recientes')
-  assert.equal(recentMessages(1), '1 mensaje reciente')
-  assert.equal(recentMessages(12), '12 mensajes recientes')
+test('inboxMessages cuenta bien singular, plural y vacío', () => {
+  assert.equal(inboxMessages(0), 'Recibidos está vacío')
+  assert.equal(inboxMessages(1), '1 mensaje en Recibidos')
+  assert.equal(inboxMessages(12345), '12.345 mensajes en Recibidos')
 })
 
 test('resultChecks resume recibir, enviar y guardar la sesión', () => {
@@ -174,7 +174,7 @@ test('resultChecks resume recibir, enviar y guardar la sesión', () => {
       ['remembered', true, 'Correcto'],
     ],
   )
-  assert.equal(checks[0]?.detail, '9 mensajes recientes')
+  assert.equal(checks[0]?.detail, '9 mensajes en Recibidos')
   assert.match(checks[1]?.detail ?? '', /enviar/)
   assert.match(checks[2]?.detail ?? '', /entrar/)
 
@@ -185,7 +185,7 @@ test('resultChecks resume recibir, enviar y guardar la sesión', () => {
     remembered: 'No se pudo guardar la sesión en el llavero.',
   }
   const conAviso = resultChecks(avisos)
-  assert.equal(conAviso[0]?.detail, '1 mensaje reciente')
+  assert.equal(conAviso[0]?.detail, '1 mensaje en Recibidos')
   assert.equal(conAviso[1]?.ok, false)
   assert.equal(conAviso[1]?.status, 'Aviso')
   assert.equal(conAviso[1]?.detail, avisos.send)

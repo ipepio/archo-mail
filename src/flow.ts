@@ -186,10 +186,10 @@ export interface CheckItem {
   detail: string
 }
 
-export function recentMessages(count: number): string {
-  if (count <= 0) return 'Sin mensajes recientes'
-  if (count === 1) return '1 mensaje reciente'
-  return `${count} mensajes recientes`
+export function inboxMessages(count: number): string {
+  if (count <= 0) return 'Recibidos está vacío'
+  if (count === 1) return '1 mensaje en Recibidos'
+  return `${count.toLocaleString('es', { useGrouping: true })} mensajes en Recibidos`
 }
 
 export function resultChecks(report: Report): CheckItem[] {
@@ -201,7 +201,7 @@ export function resultChecks(report: Report): CheckItem[] {
       label: 'Recibir',
       ok: true,
       status: 'Correcto',
-      detail: recentMessages(report.messages),
+      detail: inboxMessages(report.messages),
     },
     {
       key: 'send',

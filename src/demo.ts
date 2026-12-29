@@ -14,9 +14,11 @@
  * - sinmemoria@example.org → la sesión no se puede guardar (aviso)
  * - error@empresa.example  → el inicio en el navegador falla
  *
- * Parámetros: `?sinregistro` simula que no hay servicio registrado y
- * `?cuentas` arranca con dos cuentas guardadas.
+ * Parámetros: `?sinregistro` simula que no hay servicio registrado,
+ * `?cuentas` arranca con dos cuentas guardadas y `?demo` usa estos datos
+ * aunque el navegador esté dentro de una aplicación Tauri.
  */
+import { demoMail } from './demo-mail.ts'
 import { tauri, type Api, type Found, type Manual, type Report, type Saved, type Service } from './api.ts'
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -162,6 +164,7 @@ interface PendingSignIn {
 let pendingSignIn: PendingSignIn | null = null
 
 const demo: Api = {
+  ...demoMail,
   async services(): Promise<Service[]> {
     return hasParam('sinregistro') ? [] : ['google', 'microsoft']
   },
@@ -237,9 +240,9 @@ const demo: Api = {
   },
 }
 
-/** Dentro de Tauri usa el puente real; en un navegador normal, el demo. */
+/** Dentro de Tauri usa el puente real; en un navegador normal o con `?demo`, el demo. */
 export async function selectApi(): Promise<Api> {
-  if ('__TAURI_INTERNALS__' in window) return tauri
+  if ('__TAURI_INTERNALS__' in window && !hasParam('demo')) return tauri
   return demo
 }
 
